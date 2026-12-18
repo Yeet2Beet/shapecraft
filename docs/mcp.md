@@ -103,11 +103,22 @@ result lists the changed bodies in `bodies`.
   `print_spools {color?}` list what they know. `ui.toggle {"panel": "print"}` opens the Print workspace.
 - Printed parts: `hole {body, face, size: "M3", fit: clearance|tap|insert, kind: simple|counterbore|countersink,
   at?|points?, depth?, extra?}` cuts metric screw holes (insert: heat-set insert hole and depth).
-  `part {kind: box_with_lid|standoff|snap_hook|hinge, …}` makes ready parts (the hinge prints in place).
+  `part {kind: box_with_lid|standoff|snap_hook|hinge|bolt|nut, …}` makes ready parts (the hinge prints in place).
   `split_connect {body, origin, normal, kind: pin|dowel, count, diameter, length, clearance}` cuts a body in two with
   connectors across the cut. `mesh_to_solid {body}` turns a closed STL/OBJ/3MF mesh body into an exact one so
   Fillet, Shell and Hole work on it. `motion_check {body, origin, axis, from, to, steps}` (or `by` to slide) reports
-  where a moving part runs into others, without moving it.
+  where a moving part runs into others, without moving it. `part {kind: bolt|nut, size: "M8", length}` makes ISO hex
+  bolts and nuts with real threads; a nut made anywhere on a bolt's axis line fits it.
+  `emboss_text {body, face, text, size, depth, engrave?, at?, x?, font?}` raises letters from a flat face or engraves
+  them into it.
+- Print clearance: set the variable `print_clearance` (`set_variable {"name": "print_clearance", "value": "0.25 mm"}`)
+  to what `print_fit_test` showed works. Box lids, split connectors, bolts and nuts (half each) and hinges (twice)
+  then use it unless given `clearance`, and changing it rebuilds them.
+- Assembly: `joint {kind: hinge|slider|rigid, base?, moving: [ids], origin, axis, min?, max?, name?}` joins bodies;
+  `joint_move {joint, value|by}` turns or slides them within the limits, and bodies joined to them come along;
+  `joints` lists them, `joint_delete {joint}` removes one. A joint's line moves with its base body (Move, Rotate,
+  Align). The hinge part comes with its joint ("Hinge 1", 0° to 180°). `motion_check {joint, from?, to?, steps}`
+  sweeps a joint through its range and reports collisions.
 - `inspect {edge_list: true}` adds each body's edges (number, kind, ends or centre, direction) for `fillet`,
   `chamfer` and `select`. Through MCP, `edit_step` refuses a parameter name the step doesn't have.
 - Body names count up and aren't reused, so tool bodies consumed by a boolean leave gaps ("Body 31" with 27

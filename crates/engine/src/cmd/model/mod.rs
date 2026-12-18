@@ -25,9 +25,11 @@ use transform::{align, mirror, paste_bodies, pattern, pattern_circular, rotate, 
 use wrap::wrap_emboss;
 
 mod boolean;
+mod emboss;
 mod extrude;
 mod faces;
 mod fill;
+mod joints;
 mod parts;
 mod primitive;
 mod skin;
@@ -333,6 +335,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
     ];
     all.extend(parts::commands());
+    all.extend(joints::commands());
+    all.extend(emboss::commands());
     all
 }
 
@@ -406,12 +410,14 @@ impl Moved {
     }
 }
 
-/// Puts a moved body back in place of `id`.
-pub fn put_moved(s: &mut Session, id: ItemId, moved: Moved) -> Result<()> {
+/// Puts a moved body back in place of `id`; the lines of the joints based on it move along by `m`.
+pub fn put_moved(s: &mut Session, id: ItemId, moved: Moved, m: &glam::DMat4) -> Result<()> {
     match moved {
-        Moved::Exact(shape) => set_body_shape(s, id, shape),
-        Moved::Mesh(f) => set_body_facets(s, id, f),
+        Moved::Exact(shape) => set_body_shape(s, id, shape)?,
+        Moved::Mesh(f) => set_body_facets(s, id, f)?,
     }
+    joints::carry_lines(s, id, m);
+    Ok(())
 }
 
 /// A new body from a moved one (pattern and mirror copies): the next body name, default looks.

@@ -35,12 +35,14 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             label: "Part Library",
             menu: "Print/Part Library",
             shortcut: None,
-            help: "A ready part with its sizes: a box with a lid, a standoff, a snap hook or a print-in-place hinge",
-            params: r#"{"kind": "box_with_lid"|"standoff"|"snap_hook"|"hinge" (box_with_lid), "at": [x,y,z] (0,0,0), "body": id? (standoff, snap_hook: joined to this body),
- box_with_lid: "length" (60), "width" (40), "height" (30), "wall" (2), "radius" (3; corners seen from above), "lip" (4; how far the lid reaches in), "clearance" (0.2; between lip and walls); the lid lies beside the box, lip up
+            help: "A ready part with its sizes: a box with a lid, a standoff, a snap hook, a print-in-place hinge (with its joint), or a threaded ISO bolt or nut",
+            params: r#"{"kind": "box_with_lid"|"standoff"|"snap_hook"|"hinge"|"bolt"|"nut" (box_with_lid), "at": [x,y,z] (0,0,0), "body": id? (standoff, snap_hook: joined to this body),
+ box_with_lid: "length" (60), "width" (40), "height" (30), "wall" (2), "radius" (3; corners seen from above), "lip" (4; how far the lid reaches in), "clearance" (default: the project variable print_clearance, else 0.2; between lip and walls); the lid lies beside the box, lip up
  standoff: "height" (8), "size": "M3", "fit": "tap"|"insert"|"clearance" (tap), "diameter"? (outside; default: the hole and 1.6 mm round it), "normal": [x,y,z] (up)
  snap_hook: "length" (15), "thickness" (1.6), "width" (6), "overhang" (1), "hook" (3; height of the hook), "x": [x,y,z] (where the hook points; +X), "normal": [x,y,z] (up)
- hinge: "length" (40), "diameter" (6; knuckles), "pin" (3), "leaf" (15; each leaf's width), "thickness" (2), "knuckles" (5), "clearance" (0.4)}"#,
+ bolt: "size": "M2".."M20" (M8), "length" (20; the shank), "head" (the ISO head height), "normal": [x,y,z] (the shank's way; up), "clearance" (default: half print_clearance, else 0.1; the thread shrinks by it)
+ nut: "size" (M8), "height" (the ISO nut height), "clearance" (default: half print_clearance, else 0.1; the thread grows by it)
+ hinge: "length" (40), "diameter" (6; knuckles), "pin" (3), "leaf" (15; each leaf's width), "thickness" (2), "knuckles" (5), "clearance" (default: twice print_clearance, else 0.4)}"#,
             modifies: true,
             enabled: |_| true,
             run: part,
@@ -51,7 +53,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Print/Split with Connectors",
             shortcut: None,
             help: "Cut a body in two with a plane and add pins or dowel holes across the cut, so the pieces print apart and fit together",
-            params: r#"{"body": id (default: the selected body), "origin": [x,y,z] (default: the body's middle), "normal": [x,y,z] (default Z), "kind": "pin"|"dowel" (pin: on one piece, a hole in the other; dowel: holes in both and loose dowels), "count": n (2), "points": [[x,y,z], …]? (default: spread out where they fit), "diameter" (5), "length" (10; across the cut, half each side), "clearance" (0.2)}"#,
+            params: r#"{"body": id (default: the selected body), "origin": [x,y,z] (default: the body's middle), "normal": [x,y,z] (default Z), "kind": "pin"|"dowel" (pin: on one piece, a hole in the other; dowel: holes in both and loose dowels), "count": n (2), "points": [[x,y,z], …]? (default: spread out where they fit), "diameter" (5), "length" (10; across the cut, half each side), "clearance" (default: print_clearance, else 0.2)}"#,
             modifies: true,
             enabled: has_exact_bodies,
             run: split_connect,
@@ -73,7 +75,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Print/Motion Check",
             shortcut: None,
             help: "Turn or slide a body step by step and report where it runs into others (a lid that must open, a part that must slide)",
-            params: r#"{"body": id (default: the selected body), "origin": [x,y,z], "axis": [x,y,z] (turn about this line) | "by": [x,y,z] (slide this far), "from": 0, "to": 90 (degrees; slide: 0..1 of "by"), "steps": 18, "against": [ids]? (default: every other visible body), "tolerance": 0.001 (mm³ of overlap that still counts as touching)}"#,
+            params: r#"{"body": id (default: the selected body), "origin": [x,y,z], "axis": [x,y,z] (turn about this line) | "by": [x,y,z] (slide this far), "from": 0, "to": 90 (degrees; slide: 0..1 of "by"), "steps": 18, "against": [ids]? (default: every other visible body), "tolerance": 0.001 (mm³ of overlap that still counts as touching)} | {"joint": "name" (sweep a joint, with all it carries), "from"?, "to"? (default: its limits), "steps", "against"?, "tolerance"}"#,
             modifies: false,
             enabled: has_exact_bodies,
             run: motion_check,
@@ -85,7 +87,7 @@ fn has_exact_bodies(s: &Session) -> bool {
     s.doc.bodies.iter().any(|b| !b.is_mesh())
 }
 
-fn size(p: &Params, key: &str, default: f64) -> Result<f64> {
+pub(super) fn size(p: &Params, key: &str, default: f64) -> Result<f64> {
     let v = p.f64_or(key, default)?;
     if !(v.is_finite() && v > 1e-6 && v <= MAX_SIZE) {
         return Err(EngineError::BadParams(format!("{key} must be more than zero (and at most {MAX_SIZE} mm)")));
@@ -101,6 +103,35 @@ fn size0(p: &Params, key: &str, default: f64) -> Result<f64> {
     Ok(v)
 }
 
+/// The project variable the fit tools take their clearance from (set it to what Print ▸ Fit Test showed works).
+pub(crate) const CLEARANCE_VAR: &str = "print_clearance";
+
+/// The clearance a part is made with: the one given, else `factor` times the project's `print_clearance`, else `default`.
+/// Parts that turn (a hinge) take twice the clearance of parts that only fit together. Taken from the variable, the
+/// step is recorded with it written out ("2 * print_clearance"), so changing the variable rebuilds the part.
+fn clearance(s: &mut Session, p: &Params, factor: f64, default: f64) -> Result<f64> {
+    let check = |c: f64| {
+        if c.is_finite() && (0.0..=5.0).contains(&c) {
+            Ok(c)
+        } else {
+            Err(EngineError::BadParams("the clearance must be 0 to 5 mm".into()))
+        }
+    };
+    if p.has("clearance") {
+        return check(size0(p, "clearance", default)?);
+    }
+    let Some(v) = s.doc.variables.iter().find(|v| v.name == CLEARANCE_VAR) else { return Ok(default) };
+    let c = shapecraft_doc::expr::eval(&v.expr, &s.doc.variables).map_err(|e| EngineError::BadParams(format!("{CLEARANCE_VAR}: {e}")))?;
+    let c = check(c)? * factor;
+    let mut logged = p.all().clone();
+    if let Some(o) = logged.as_object_mut() {
+        let expr = if factor == 1.0 { CLEARANCE_VAR.to_string() } else { format!("{factor} * {CLEARANCE_VAR}") };
+        o.insert("clearance".into(), json!(expr));
+        s.log_params = Some(logged);
+    }
+    Ok(c)
+}
+
 fn point(p: &Params, key: &str, default: DVec3) -> Result<DVec3> {
     let v = if p.has(key) { p.vec3(key)? } else { default };
     if !v.is_finite() || v.abs().max_element() > 1e9 {
@@ -109,7 +140,7 @@ fn point(p: &Params, key: &str, default: DVec3) -> Result<DVec3> {
     Ok(v)
 }
 
-fn direction(p: &Params, key: &str, default: DVec3) -> Result<DVec3> {
+pub(super) fn direction(p: &Params, key: &str, default: DVec3) -> Result<DVec3> {
     let v = point(p, key, default)?.normalize_or_zero();
     if v == DVec3::ZERO {
         return Err(EngineError::BadParams(format!("{key} can't be zero")));
@@ -117,7 +148,7 @@ fn direction(p: &Params, key: &str, default: DVec3) -> Result<DVec3> {
     Ok(v)
 }
 
-fn body_shape(s: &Session, id: ItemId) -> Result<Shape> {
+pub(super) fn body_shape(s: &Session, id: ItemId) -> Result<Shape> {
     let b = s.doc.body(id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
     if b.is_mesh() {
         return Err(EngineError::NotAvailable(format!("{} is a mesh body: Mesh to Solid makes it an exact one first", b.name)));
@@ -226,7 +257,7 @@ fn fit_diameter(sc: &Screw, fit: &str) -> Result<(f64, Option<f64>)> {
 }
 
 /// The face a hole goes on: `body` + `face`, else the selected face.
-fn picked_face(s: &Session, p: &Params) -> Result<(ItemId, u32)> {
+pub(super) fn picked_face(s: &Session, p: &Params) -> Result<(ItemId, u32)> {
     let only = p.opt_id("body");
     if let Some(body) = only
         && p.has("face")
@@ -331,8 +362,78 @@ fn part(s: &mut Session, p: &Params) -> Result<Value> {
         "standoff" => standoff(s, p),
         "snap_hook" => snap_hook(s, p),
         "hinge" => hinge(s, p),
-        other => Err(EngineError::BadParams(format!("kind is box_with_lid, standoff, snap_hook or hinge, not '{other}'"))),
+        "bolt" => bolt_or_nut(s, p, true),
+        "nut" => bolt_or_nut(s, p, false),
+        other => Err(EngineError::BadParams(format!("kind is box_with_lid, standoff, snap_hook, hinge, bolt or nut, not '{other}'"))),
     }
+}
+
+/// ISO hex bolts and nuts (ISO 4017, ISO 4032): size, width across flats, head height, nut height.
+const HEX: &[(&str, f64, f64, f64)] = &[
+    ("M2", 4.0, 1.4, 1.6),
+    ("M2.5", 5.0, 1.7, 2.0),
+    ("M3", 5.5, 2.0, 2.4),
+    ("M4", 7.0, 2.8, 3.2),
+    ("M5", 8.0, 3.5, 4.7),
+    ("M6", 10.0, 4.0, 5.2),
+    ("M8", 13.0, 5.3, 6.8),
+    ("M10", 16.0, 6.4, 8.4),
+    ("M12", 18.0, 7.5, 10.8),
+    ("M16", 24.0, 10.0, 14.8),
+    ("M20", 30.0, 12.5, 18.0),
+];
+
+/// A hex bolt (head on `at`, the shank up along `normal`) or a hex nut, with a real ISO thread. Each gets half the print
+/// clearance, so a printed bolt and nut together have all of it.
+fn bolt_or_nut(s: &mut Session, p: &Params, bolt: bool) -> Result<Value> {
+    let name = p.opt_str("size").unwrap_or("M8");
+    let &(name, flats, head, nut_h) = HEX
+        .iter()
+        .find(|h| h.0 == name)
+        .ok_or_else(|| EngineError::BadParams(format!("size: {}", HEX.iter().map(|h| h.0).collect::<Vec<_>>().join(", "))))?;
+    let major: f64 = name[1..].parse().unwrap_or(8.0);
+    let (at, up, x) = frame(p)?;
+    let c = clearance(s, p, 0.5, 0.1)?;
+    let hex_h = if bolt { size(p, "head", head)? } else { size(p, "height", nut_h)? };
+    let len = size(p, "length", 20.0)?;
+    let r = flats / 3f64.sqrt();
+    let y = up.cross(x);
+    let pts: Vec<(f64, f64)> = (0..6).map(|i| (i as f64 * TAU / 6.0).sin_cos()).map(|(sn, cs)| (r * cs, r * sn)).collect();
+    // outline_prism centres the prism on its frame: lift the frame half the height.
+    let hex = outline_prism(s, PlaneFrame { origin: at + up * (hex_h / 2.0), x, y }, &pts, hex_h)?;
+    let shape = if bolt {
+        let shank = rod(s, at + up * (hex_h - 0.01), at + up * (hex_h + len), major / 2.0)?;
+        s.kernel.boolean(BoolOp::Union, &hex, &shank)?
+    } else {
+        let bore = rod(s, at - up, at + up * (hex_h + 1.0), major / 2.0)?;
+        s.kernel.boolean(BoolOp::Subtract, &hex, &bore)?
+    };
+    let id = add_body(s, shape)?;
+    // The cylinder to thread: the shank (outside) or the bore (inside), whichever is the size's diameter.
+    let faces = s.kernel.face_count(&body_shape(s, id)?)?;
+    let face = (0..faces)
+        .filter_map(|f| super::thread::thread_face(s, id, f).map(|tf| (f, tf)))
+        .find(|(_, tf)| tf.internal != bolt && (tf.radius * 2.0 - major).abs() < 1e-3)
+        .map(|(_, tf)| tf);
+    let Some(tf) = face else {
+        s.doc.bodies.retain(|b| b.id != id);
+        return Err(EngineError::NotAvailable("the thread's face wasn't found".into()));
+    };
+    let params = json!({ "size": name, "clearance": c });
+    let threaded =
+        super::thread::spec(&Params::new(&params), &tf).and_then(|spec| super::thread::thread_shape(s, &body_shape(s, id)?, &tf, &spec));
+    match threaded {
+        Ok(shape) => set_body_shape(s, id, shape)?,
+        Err(e) => {
+            s.doc.bodies.retain(|b| b.id != id);
+            return Err(e);
+        }
+    }
+    if let Some(b) = s.doc.body_mut(id) {
+        b.name = if bolt { format!("Bolt {name}x{len}") } else { format!("Nut {name}") };
+    }
+    s.selection.clear();
+    Ok(json!({ "body": id.0, "size": name, "clearance": c, "across_flats": flats }))
 }
 
 /// A box `l` × `w` × `h` standing on `base`, centred on it, its upright corners rounded.
@@ -347,7 +448,7 @@ fn box_with_lid(s: &mut Session, p: &Params) -> Result<Value> {
     let wall = size(p, "wall", 2.0)?;
     let radius = size0(p, "radius", 3.0)?;
     let lip = size(p, "lip", 4.0)?;
-    let clearance = size0(p, "clearance", 0.2)?;
+    let clearance = clearance(s, p, 1.0, 0.2)?;
     if wall * 2.0 >= l.min(w) || wall >= h {
         return Err(EngineError::BadParams("the walls are too thick for this box".into()));
     }
@@ -472,7 +573,10 @@ fn hinge(s: &mut Session, p: &Params) -> Result<Value> {
     let pin = size(p, "pin", d / 2.0)?;
     let leaf = size(p, "leaf", 15.0)?;
     let t = size(p, "thickness", 2.0)?;
-    let c = size(p, "clearance", 0.4)?;
+    let c = clearance(s, p, 2.0, 0.4)?;
+    if c <= 1e-6 {
+        return Err(EngineError::BadParams("a hinge needs some clearance to turn".into()));
+    }
     let k = p.f64_or("knuckles", 5.0)?;
     if !(k.is_finite() && (2.0..=40.0).contains(&k)) {
         return Err(EngineError::BadParams("knuckles: 2 to 40".into()));
@@ -516,7 +620,20 @@ fn hinge(s: &mut Session, p: &Params) -> Result<Value> {
     let a_id = add_body(s, a)?;
     let b_id = add_body(s, b)?;
     s.selection.clear();
-    Ok(json!({ "bodies": [a_id.0, b_id.0], "clearance": c }))
+    // Leaf B turns on the pin: from flat (0°) up and over onto leaf A (180°).
+    let name = (1..).map(|i| format!("Hinge {i}")).find(|n| !s.doc.joints.iter().any(|j| &j.name == n)).unwrap_or_default();
+    s.doc.joints.push(shapecraft_doc::Joint {
+        name: name.clone(),
+        kind: shapecraft_doc::JointKind::Hinge,
+        base: Some(a_id),
+        moving: vec![b_id],
+        origin: axis_at(0.0),
+        axis: DVec3::X,
+        min: Some(0.0),
+        max: Some(180.0),
+        value: 0.0,
+    });
+    Ok(json!({ "bodies": [a_id.0, b_id.0], "clearance": c, "joint": name }))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -541,7 +658,7 @@ fn split_connect(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let dia = size(p, "diameter", 5.0)?;
     let len = size(p, "length", 10.0)?;
-    let c = size0(p, "clearance", 0.2)?;
+    let c = clearance(s, p, 1.0, 0.2)?;
     let count = p.f64_or("count", 2.0)?;
     if !(count.is_finite() && (1.0..=50.0).contains(&count)) {
         return Err(EngineError::BadParams("count: 1 to 50".into()));
@@ -721,7 +838,61 @@ fn mesh_to_solid(s: &mut Session, p: &Params) -> Result<Value> {
 // ---------------------------------------------------------------------------------------------------------------
 // Motion Check
 
+/// Motion Check along a joint: its bodies (and those joined to them) at each step from `from` to `to`.
+fn joint_check(s: &mut Session, p: &Params) -> Result<Value> {
+    use super::joints;
+    let k = joints::find(s, p)?;
+    let j = s.doc.joints[k].clone();
+    let steps = p.f64_or("steps", 18.0)?;
+    if !(steps.is_finite() && (1.0..=360.0).contains(&steps)) {
+        return Err(EngineError::BadParams("steps: 1 to 360".into()));
+    }
+    let steps = steps as usize;
+    let tolerance = p.f64_or("tolerance", 1e-3)?.max(0.0);
+    let from = if p.has("from") { p.f64("from")? } else { j.min.unwrap_or(j.value) };
+    let to = if p.has("to") {
+        p.f64("to")?
+    } else {
+        j.max.ok_or_else(|| EngineError::BadParams(format!("{} has no upper limit: say how far (\"to\")", j.name)))?
+    };
+    joints::check_value(&j, from)?;
+    joints::check_value(&j, to)?;
+    let bodies = joints::moved_bodies(s, k)?;
+    let shapes: Vec<Shape> = bodies.iter().map(|id| body_shape(s, *id)).collect::<Result<_>>()?;
+    let others: Vec<ItemId> = if p.has("against") {
+        p.ids("against")?.into_iter().filter(|id| !bodies.contains(id)).collect()
+    } else {
+        s.doc.bodies.iter().filter(|b| !bodies.contains(&b.id) && b.visible && !b.is_mesh()).map(|b| b.id).collect()
+    };
+    let other_shapes: Vec<(ItemId, Shape)> = others.iter().map(|id| Ok((*id, body_shape(s, *id)?))).collect::<Result<_>>()?;
+    let mut hits = Vec::new();
+    let mut first = None;
+    for i in 0..=steps {
+        let at = from + (to - from) * i as f64 / steps as f64;
+        let motion = joints::Motion::of(&j, at);
+        for (mine, shape) in bodies.iter().zip(&shapes) {
+            let moved = motion.shape(s, shape)?;
+            for (id, other) in &other_shapes {
+                let v = overlap(s, &moved, other).map_err(|e| {
+                    EngineError::NotAvailable(format!("the check couldn't tell whether body {} touches body {} at {at}: {e}", mine.0, id.0))
+                })?;
+                if v > tolerance {
+                    first.get_or_insert(at);
+                    hits.push(json!({ "at": at, "body": mine.0, "with": id.0, "volume_mm3": v }));
+                }
+            }
+        }
+    }
+    let unit = if j.kind == shapecraft_doc::JointKind::Hinge { "degrees" } else { "mm" };
+    Ok(
+        json!({ "joint": j.name, "from": from, "to": to, "clear": hits.is_empty(), "first_collision": first, "collisions": hits, "unit": unit }),
+    )
+}
+
 fn motion_check(s: &mut Session, p: &Params) -> Result<Value> {
+    if p.has("joint") {
+        return joint_check(s, p);
+    }
     let body = one_body(s, p, "move")?;
     let shape = body_shape(s, body)?;
     let steps = p.f64_or("steps", 18.0)?;

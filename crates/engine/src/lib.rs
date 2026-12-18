@@ -513,6 +513,7 @@ impl Session {
             && before.drawings == self.doc.drawings
             && before.future == self.doc.future
             && before.variables == self.doc.variables
+            && before.joints == self.doc.joints
             && before.images == self.doc.images
             && before.saved_views == self.doc.saved_views
             && before.folders == self.doc.folders;

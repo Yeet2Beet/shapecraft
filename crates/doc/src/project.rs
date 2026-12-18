@@ -116,6 +116,9 @@ struct ProjectFile {
     drawings: Vec<DrawingSheet>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     variables: Vec<crate::Variable>,
+    /// Missing in files up to 0.14.20.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joints: Vec<crate::Joint>,
     /// Reference pictures; each file is saved as images/<id>.<ext>.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     images: Vec<crate::RefImage>,
@@ -305,6 +308,7 @@ fn file_of(doc: &Document) -> ProjectFile {
         axes: doc.axes.clone(),
         drawings: doc.drawings.clone(),
         variables: doc.variables.clone(),
+        joints: doc.joints.clone(),
         saved_views: doc.saved_views.clone(),
         images: doc.images.clone(),
         history: doc.history.clone(),
@@ -932,6 +936,16 @@ fn build(
     }
     let alive: std::collections::HashSet<ItemId> = doc.bodies.iter().map(|b| b.id).collect();
     doc.print = print.sanitized(|id| alive.contains(&id));
+    // A joint keeps the bodies that are still here, and goes when its base or all it moved are gone.
+    doc.joints = file
+        .joints
+        .into_iter()
+        .filter_map(|mut j| {
+            j.moving.retain(|id| alive.contains(id));
+            (j.valid() && j.base.is_none_or(|b| alive.contains(&b))).then_some(j)
+        })
+        .take(1000)
+        .collect();
     let (bodies, pictures) = (&doc.bodies, &doc.decal_images);
     doc.decals = file
         .decals

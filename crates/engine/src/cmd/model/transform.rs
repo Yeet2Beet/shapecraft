@@ -364,8 +364,9 @@ pub(super) fn translate(s: &mut Session, p: &Params) -> Result<Value> {
                 bodies.push((*id, c));
             }
         } else {
-            let moved = Moved::of(s, *id, &translation(by), |sh| Ok(s.kernel.translate(sh, by)?))?;
-            put_moved(s, *id, moved)?;
+            let m = translation(by);
+            let moved = Moved::of(s, *id, &m, |sh| Ok(s.kernel.translate(sh, by)?))?;
+            put_moved(s, *id, moved, &m)?;
         }
     }
     if copy {
@@ -505,11 +506,12 @@ pub(super) fn scale(s: &mut Session, p: &Params) -> Result<Value> {
         made.extend(copied);
     }
     for id in &bodies {
-        let scaled = Moved::of(s, *id, &scaling(center, factors), |sh| Ok(s.kernel.scale(sh, center, factors)?))?;
+        let m = scaling(center, factors);
+        let scaled = Moved::of(s, *id, &m, |sh| Ok(s.kernel.scale(sh, center, factors)?))?;
         if copy {
             made.push(add_moved_copy(s, *id, scaled)?);
         } else {
-            put_moved(s, *id, scaled)?;
+            put_moved(s, *id, scaled, &m)?;
         }
     }
     Ok(json!({ "scaled": ids.len(), "copies": made.iter().map(|b| b.0).collect::<Vec<_>>() }))
@@ -744,7 +746,7 @@ pub(super) fn align(s: &mut Session, p: &Params) -> Result<Value> {
             }
             Ok(shape)
         })?;
-        put_moved(s, *id, moved)?;
+        put_moved(s, *id, moved, &m)?;
     }
     s.selection = ids.iter().map(|&body| Pick::Body { body }).collect();
     Ok(json!({ "aligned": ids.len() }))
@@ -792,13 +794,14 @@ pub(super) fn rotate(s: &mut Session, p: &Params) -> Result<Value> {
             made.extend(xform_plane(s, *id, copy, turn)?);
             continue;
         }
-        let turned = Moved::of(s, *id, &rotation(axis, angle), |sh| Ok(s.kernel.rotate(sh, axis, angle)?))?;
+        let m = rotation(axis, angle);
+        let turned = Moved::of(s, *id, &m, |sh| Ok(s.kernel.rotate(sh, axis, angle)?))?;
         if copy {
             let c = add_moved_copy(s, *id, turned)?;
             made.push(c);
             bodies.push((*id, c));
         } else {
-            put_moved(s, *id, turned)?;
+            put_moved(s, *id, turned, &m)?;
         }
     }
     if copy {
@@ -888,11 +891,12 @@ pub(super) fn mirror(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let mut made = Vec::new();
     for id in &ids {
-        let m = Moved::of(s, *id, &reflection(origin, normal), |sh| Ok(s.kernel.mirror(sh, origin, normal)?))?;
+        let r = reflection(origin, normal);
+        let m = Moved::of(s, *id, &r, |sh| Ok(s.kernel.mirror(sh, origin, normal)?))?;
         if copy {
             made.push(add_moved(s, m)?.0);
         } else {
-            put_moved(s, *id, m)?;
+            put_moved(s, *id, m, &r)?;
         }
     }
     Ok(json!({ "bodies": made }))

@@ -17,6 +17,8 @@ pub mod sketch_ops;
 pub mod text;
 pub use constraints::{Along, AngleSpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot};
 pub use expr::{VarKind, Variable};
+mod joint;
+pub use joint::{Joint, JointKind};
 pub use sketch::{
     FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
     rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_points,
@@ -1038,6 +1040,8 @@ pub struct Document {
     pub drawings: Vec<DrawingSheet>,
     /// Named values that typed fields and history steps can use.
     pub variables: Vec<Variable>,
+    /// Assembly: how bodies move against each other.
+    pub joints: Vec<Joint>,
     pub images: Vec<RefImage>,
     /// Visualization: the decal library, the decals on bodies, and the environment and camera settings.
     pub decal_images: Vec<DecalImage>,
@@ -1351,6 +1355,11 @@ impl Document {
         // Decals go with their body.
         let bodies = &self.bodies;
         self.decals.retain(|d| bodies.iter().any(|b| b.id == d.body));
+        // A joint lets go of a body that is gone, and goes itself with its base or its last moving body.
+        for j in &mut self.joints {
+            j.moving.retain(|m| *m != id);
+        }
+        self.joints.retain(|j| !j.moving.is_empty() && j.base != Some(id));
         before != count(self)
     }
 

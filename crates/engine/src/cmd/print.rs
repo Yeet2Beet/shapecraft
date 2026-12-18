@@ -157,7 +157,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             label: "Fit Test",
             menu: "Print/Fit Test",
             shortcut: None,
-            help: "A test bar with a hole per clearance and a peg, to find which clearance your printer needs",
+            help: "A test bar with a hole per clearance and a peg, to find which clearance your printer needs; set the variable print_clearance to it and the fit tools (Part Library, Split with Connectors, bolts and nuts) use it",
             params: r#"{"diameter": 8, "clearances": [0.1, 0.15, 0.2, 0.25, 0.3, 0.4]}"#,
             modifies: true,
             enabled: |_| true,
@@ -766,7 +766,11 @@ fn fit_test(s: &mut Session, p: &Params) -> Result<Value> {
     if let Some(x) = s.doc.body_mut(b) {
         x.name = names.1;
     }
-    Ok(json!({ "bodies": [a.0, b.0], "clearances": clear }))
+    Ok(json!({
+        "bodies": [a.0, b.0],
+        "clearances": clear,
+        "next": "print it; set the variable print_clearance to the smallest clearance the peg slides into (set_variable)",
+    }))
 }
 
 fn snap_colors(s: &mut Session, p: &Params) -> Result<Value> {

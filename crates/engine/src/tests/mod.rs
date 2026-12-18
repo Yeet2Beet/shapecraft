@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::Session;
 
+mod assembly;
 mod construction;
 mod drawing;
 mod environment;
