@@ -2246,3 +2246,23 @@ fn shell_a_box_rounded_thicker_than_the_wall() {
         }
     }
 }
+
+/// Opening the low step of a rounded stepped body leaves the taller part's top wall whole: the opening reaches only
+/// just past the opened face, not on through the material beyond it.
+#[test]
+fn shelling_a_rounded_step_leaves_the_tall_part_whole() {
+    let kk = k();
+    let base = kk.make_box(DVec3::ZERO, DVec3::new(60.0, 40.0, 10.0)).unwrap();
+    let tower = kk.make_box(DVec3::new(30.0, 0.0, 0.0), DVec3::new(30.0, 40.0, 30.0)).unwrap();
+    let stepped = kk.boolean(BoolOp::Union, &base, &tower).unwrap();
+    let f = kk.fillet_all_edges(&stepped, 3.0).unwrap();
+    let n = kk.face_count(&f).unwrap();
+    let low = (0..n).find(|&j| kk.face_plane(&f, j).unwrap().is_some_and(|p| p.normal.z > 0.99 && (p.origin.z - 10.0).abs() < 1e-6));
+    let low = low.expect("the low step's top");
+    // Refusing is fine; a result must be right.
+    let Ok(open) = kk.shell_corners(&f, &[low], 2.0, false) else { return };
+    // The tower's top wall, 2 mm under its top, well inside its rounded edges.
+    let probe = kk.make_box(DVec3::new(36.0, 6.0, 28.5), DVec3::new(18.0, 28.0, 1.5)).unwrap();
+    let kept = kk.boolean(BoolOp::Intersect, &open, &probe).map(|s| kk.mass_props(&s).unwrap().volume).unwrap_or(0.0);
+    assert!((kept - 18.0 * 28.0 * 1.5).abs() < 1e-3, "the tower's top wall lost material: {kept}");
+}

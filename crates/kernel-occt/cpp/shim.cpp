@@ -2063,18 +2063,32 @@ TopoDS_Shape shell_past_roundings(const TopoDS_Shape& shape, const std::vector<T
 TopoDS_Shape shell_through_offset(const TopoDS_Shape& shape, const TopTools_ListOfShape& open, double thickness,
                                   GeomAbs_JoinType join) {
   if (open.IsEmpty()) return TopoDS_Shape();
+  // One solid only: the cavity below is one offset shell, and a second solid would be hollowed wrongly.
+  int solids = 0;
+  for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next()) ++solids;
+  if (solids != 1) return TopoDS_Shape();
   BRepOffsetAPI_MakeOffsetShape off;
   off.PerformByJoin(shape, -thickness, 1.0e-4, BRepOffset_Skin, Standard_False, Standard_False, join);
   if (!off.IsDone()) return TopoDS_Shape();
   TopExp_Explorer inner(off.Shape(), TopAbs_SHELL);
   if (!inner.More()) return TopoDS_Shape();
+  TopExp_Explorer more(off.Shape(), TopAbs_SHELL);
+  more.Next();
+  if (more.More()) return TopoDS_Shape();
   BRepBuilderAPI_MakeSolid ms(TopoDS::Shell(inner.Current()));
   if (!ms.IsDone()) return TopoDS_Shape();
   TopoDS_Solid cavity = ms.Solid();
   BRepLib::OrientClosedSolid(cavity);
-  Bnd_Box box;
-  BRepBndLib::Add(shape, box);
-  const double reach = std::sqrt(box.SquareExtent()) + thickness;
+  // The offset must lie wholly inside the body: an offset that turned inside out (a wall past half the part
+  // somewhere) can come back as a valid small solid elsewhere.
+  const double cavity_volume = volume_of(cavity);
+  if (!(cavity_volume > 0.0) || !(cavity_volume < volume_of(shape))) return TopoDS_Shape();
+  BRepAlgoAPI_Common within(shape, cavity);
+  if (!within.IsDone() || within.HasErrors() || std::fabs(volume_of(within.Shape()) - cavity_volume) > cavity_volume * 1e-6 + 1e-6)
+    return TopoDS_Shape();
+  // Each opening goes from the offset face out to just past the opened face, and no further, so material beyond it
+  // (a taller part of the body next to a lower opened step) stays.
+  const double reach = thickness * 1.01 + 1.0e-3;
   TopTools_ListOfShape tools;
   tools.Append(cavity);
   for (TopTools_ListIteratorOfListOfShape it(open); it.More(); it.Next()) {
@@ -2161,7 +2175,8 @@ int sk_shell(const SkShape* s, const uint32_t* faces, size_t n, double thickness
       // The offset way below.
     }
     // Roundings thicker than the wall that touch an opened face: the cavity from the whole body offset inwards.
-    if (accept(shell_through_offset(s->shape, open, thickness, join)) == 0) return 0;
+    // Not with roundings tighter than the wall, whose offset turns inside out (those took the defeatured way).
+    if (tight.empty() && accept(shell_through_offset(s->shape, open, thickness, join)) == 0) return 0;
     return fail("shell failed (wall too thick?)");
   });
 }

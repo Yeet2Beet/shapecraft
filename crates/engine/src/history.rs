@@ -1445,8 +1445,8 @@ pub fn fillet_step_for(s: &Session, body: ItemId, face: u32) -> Option<(usize, f
     })
 }
 
-/// The parameter names a command's documentation lists: every `"name":` in it.
-fn param_names(doc: &'static str) -> Vec<&'static str> {
+/// The parameter names a command's documentation lists: every quoted name followed by `:`, `?` or `+`.
+pub(crate) fn param_names(doc: &'static str) -> Vec<&'static str> {
     let mut names = Vec::new();
     let mut rest = doc;
     while let Some(start) = rest.find('"') {
@@ -1454,7 +1454,8 @@ fn param_names(doc: &'static str) -> Vec<&'static str> {
         let Some(end) = after.find('"') else { break };
         let name = &after[..end];
         let tail = after[end + 1..].trim_start();
-        if tail.starts_with(':') && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        // `"name": …`, `"name"?: …`, `"name"?` and `"body"+"face"` all name parameters; `"one"|"two"` are values.
+        if tail.starts_with([':', '?', '+']) && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             names.push(name);
         }
         rest = &after[end + 1..];

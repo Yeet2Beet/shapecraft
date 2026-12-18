@@ -711,3 +711,13 @@ fn edit_step_refuses_a_parameter_the_step_doesnt_have() {
     // Without strict (the app's own cards) a name outside the documentation still goes through.
     s.execute("edit_step", &json!({"step": 1, "params": {"distanz": 20}})).unwrap();
 }
+
+/// Strict edit_step knows every parameter the documentation names, also as `"size"?: mm` and `"body"+"face"?`.
+#[test]
+fn strict_edit_step_knows_optional_parameters() {
+    let names = crate::history::param_names(r#"{"from": "xy", "distance": mm, "size"?: mm, "body"+"face"?, "sides": "one"|"symmetric"}"#);
+    for n in ["from", "distance", "size", "body", "face", "sides"] {
+        assert!(names.contains(&n), "{n} in {names:?}");
+    }
+    assert!(!names.contains(&"one") && !names.contains(&"xy"), "{names:?}");
+}
