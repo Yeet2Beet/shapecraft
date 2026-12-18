@@ -18,6 +18,7 @@ mod files;
 mod history;
 mod links;
 mod meshes;
+mod parts;
 mod print;
 mod project;
 mod shapr;

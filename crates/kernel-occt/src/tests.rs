@@ -2266,3 +2266,26 @@ fn shelling_a_rounded_step_leaves_the_tall_part_whole() {
     let kept = kk.boolean(BoolOp::Intersect, &open, &probe).map(|s| kk.mass_props(&s).unwrap().volume).unwrap_or(0.0);
     assert!((kept - 18.0 * 28.0 * 1.5).abs() < 1e-3, "the tower's top wall lost material: {kept}");
 }
+
+/// A box's twelve triangles, sewn and cleaned with every heal option (what Mesh to Solid does), make six faces that
+/// Fillet works on; cleaned without sewing they don't.
+#[test]
+fn a_mesh_healed_with_sewing_takes_a_fillet() {
+    use shapecraft_kernel::HealOptions;
+    let kk = k();
+    let p = vec![
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(30.0, 0.0, 0.0),
+        DVec3::new(30.0, 30.0, 0.0),
+        DVec3::new(0.0, 30.0, 0.0),
+        DVec3::new(0.0, 0.0, 5.0),
+        DVec3::new(30.0, 0.0, 5.0),
+        DVec3::new(30.0, 30.0, 5.0),
+        DVec3::new(0.0, 30.0, 5.0),
+    ];
+    let idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+    let healed = kk.heal(&kk.shape_from_mesh(&p, &idx).unwrap(), HealOptions::ALL).unwrap();
+    assert_eq!(kk.face_count(&healed).unwrap(), 6);
+    let rounded = kk.fillet_all_edges(&healed, 1.0).unwrap();
+    assert!(kk.mass_props(&rounded).unwrap().volume < 4500.0 - 1.0);
+}

@@ -54,7 +54,7 @@ progress and Cancel); **Don't Allow**, Esc, or no answer within 10 minutes means
 
 Agents should still ask first: with several services and models connected, say which one, how many pictures, and
 the listed price, and let the person choose.
-| `new_project`, `open_project {path}`, `save_project {path?}`, `export {path}` | Files: projects are folders (`project.json` + a STEP file); export by extension (.step, .stl). |
+| `new_project`, `open_project {path}`, `save_project {path?}`, `export {path}` | Files: projects are folders (`project.json` + a STEP file); export by extension (.step, .stl, .3mf, .obj, .glb, .iges, .x_b). |
 
 Resources: `shapecraft://project` (inspect) and `shapecraft://commands`.
 
@@ -101,6 +101,15 @@ result lists the changed bodies in `bodies`.
   `print_teardrop {body, all: true}`, `print_base_chamfer {body, distance}`, `print_fit_test {diameter,
   clearances}`. `print_snap_colors` moves colours within a few ΔE of a real spool onto it; `print_printers` and
   `print_spools {color?}` list what they know. `ui.toggle {"panel": "print"}` opens the Print workspace.
+- Printed parts: `hole {body, face, size: "M3", fit: clearance|tap|insert, kind: simple|counterbore|countersink,
+  at?|points?, depth?, extra?}` cuts metric screw holes (insert: heat-set insert hole and depth).
+  `part {kind: box_with_lid|standoff|snap_hook|hinge, …}` makes ready parts (the hinge prints in place).
+  `split_connect {body, origin, normal, kind: pin|dowel, count, diameter, length, clearance}` cuts a body in two with
+  connectors across the cut. `mesh_to_solid {body}` turns a closed STL/OBJ/3MF mesh body into an exact one so
+  Fillet, Shell and Hole work on it. `motion_check {body, origin, axis, from, to, steps}` (or `by` to slide) reports
+  where a moving part runs into others, without moving it.
+- `inspect {edge_list: true}` adds each body's edges (number, kind, ends or centre, direction) for `fillet`,
+  `chamfer` and `select`. Through MCP, `edit_step` refuses a parameter name the step doesn't have.
 - Body names count up and aren't reused, so tool bodies consumed by a boolean leave gaps ("Body 31" with 27
   bodies). Address bodies by `id`, not by name.
 

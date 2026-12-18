@@ -26,6 +26,8 @@ pub mod report;
 pub mod saving;
 pub mod settings;
 pub mod setup;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod spacemouse;
 pub mod system_theme;
 pub mod tablet;
 pub mod theme;

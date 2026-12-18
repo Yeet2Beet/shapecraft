@@ -40,6 +40,8 @@ workspace = true
 # No backend for Android or iOS (see dialogs.rs).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.17"
+# 3D mice (SpaceMouse) straight over HID: pure Rust on Windows and Linux (no libudev), IOKit on macOS.
+hidapi = { version = "2.6", default-features = false, features = ["linux-native-basic-udev", "windows-native"] }
 # Screen readers and the Linux window systems. On Android accesskit needs GameActivity; the APK is a NativeActivity.
 eframe = { version = "0.37", default-features = false, features = ["wayland", "x11", "accesskit", "clipboard"] }
 

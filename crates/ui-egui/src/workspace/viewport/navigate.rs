@@ -8,6 +8,7 @@ use crate::workspace::tools::{AxisPick, Tool};
 
 impl Workspace {
     pub(super) fn navigate(&mut self, ui: &Ui, resp: &egui::Response) {
+        self.space_mouse(ui, resp);
         let size = self.size();
         let (events, zoom, shift) = ui.input(|i| (i.events.clone(), i.zoom_delta(), i.modifiers.shift));
         if resp.hovered() {
@@ -102,6 +103,33 @@ impl Workspace {
             }
         }
     }
+
+    /// A 3D mouse moved: tilting the cap orbits, pushing it sideways or up and down pans, pushing it away or
+    /// pulling it zooms, each as fast as the cap is pushed.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn space_mouse(&mut self, ui: &Ui, resp: &egui::Response) {
+        /// Pixels of orbit, pan and zoom per frame for each unit the cap is pushed (it reads about ±350).
+        const ORBIT: f64 = 0.02;
+        const PAN: f64 = 0.03;
+        const ZOOM: f64 = 0.0006;
+        let ctx = ui.ctx().clone();
+        let Some((t, r)) = crate::spacemouse::take(move || ctx.request_repaint()).average() else { return };
+        self.anim = None;
+        if r[2] != 0.0 || r[0] != 0.0 {
+            self.orbit_view(-r[2] * ORBIT, r[0] * ORBIT);
+        }
+        if t[0] != 0.0 || t[2] != 0.0 {
+            self.touch_pan(egui::vec2((t[0] * PAN) as f32, (t[2] * PAN) as f32));
+        }
+        if t[1] != 0.0 {
+            self.touch_zoom((1.0 - t[1] * ZOOM).clamp(0.8, 1.25) as f32, resp.rect.center());
+        }
+        // Keep the frames coming while the cap is held.
+        ui.ctx().request_repaint();
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn space_mouse(&mut self, _: &Ui, _: &egui::Response) {}
 
     /// Orbits by pixels, about Z or about the screen (Preferences ▸ General ▸ Orbit).
     pub(in crate::workspace) fn orbit_view(&mut self, dx: f64, dy: f64) {

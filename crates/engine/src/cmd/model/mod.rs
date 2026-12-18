@@ -28,6 +28,7 @@ mod boolean;
 mod extrude;
 mod faces;
 mod fill;
+mod parts;
 mod primitive;
 mod skin;
 mod sweep;
@@ -51,7 +52,7 @@ fn has_bodies_or_curves(s: &Session) -> bool {
 }
 
 pub(super) fn commands() -> Vec<CommandSpec> {
-    vec![
+    let mut all = vec![
         CommandSpec {
             id: "extrude",
             label: "Extrude - One-Sided",
@@ -330,7 +331,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             enabled: has_bodies_or_curves,
             run: translate,
         },
-    ]
+    ];
+    all.extend(parts::commands());
+    all
 }
 
 /// Replaces a body's shape and re-meshes it for display.
