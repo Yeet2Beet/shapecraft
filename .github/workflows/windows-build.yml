@@ -1,0 +1,43 @@
+# Builds a Windows installer (.msi) from this branch, for testing. Unlike release.yml it leaves SHAPECRAFT_RELEASE unset,
+# so the app does not check for or install upstream updates (which would replace these changes).
+name: windows-build
+on:
+  workflow_dispatch:
+  push:
+    branches: ['fixes/claude-review']
+defaults:
+  run:
+    shell: bash -el {0}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with: { environment-name: occt, create-args: occt=7.9 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Point the build at OCCT
+        run: |
+          root="$CONDA_PREFIX/Library"
+          echo "$root/bin" >> "$GITHUB_PATH"
+          echo "OCCT_BIN=$root/bin" >> "$GITHUB_ENV"
+          echo "OCCT_INCLUDE_DIR=$root/include/opencascade" >> "$GITHUB_ENV"
+          echo "OCCT_LIB_DIR=$root/lib" >> "$GITHUB_ENV"
+      - name: Build
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
+          if (-not (Test-Path $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER)) { throw "MSVC link.exe not found" }
+          cargo build --release --locked -p shapecraft -p shapecraft-cli
+      - name: WiX
+        shell: pwsh
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Bundle
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
+          cargo xtask bundle-windows
+      - uses: actions/upload-artifact@v4
+        with: { name: shapecraft-windows, path: "target/*.msi", if-no-files-found: error }
