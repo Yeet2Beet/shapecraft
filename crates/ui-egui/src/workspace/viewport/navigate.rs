@@ -113,7 +113,12 @@ impl Workspace {
         const PAN: f64 = 0.03;
         const ZOOM: f64 = 0.0006;
         let ctx = ui.ctx().clone();
-        let Some((t, r)) = crate::spacemouse::take(move || ctx.request_repaint()).average() else { return };
+        let motion = crate::spacemouse::take(move || ctx.request_repaint());
+        // Only for the window in use: the device is read all the time, also while another program has it.
+        if !ui.input(|i| i.focused) {
+            return;
+        }
+        let Some((t, r)) = motion.average() else { return };
         self.anim = None;
         if r[2] != 0.0 || r[0] != 0.0 {
             self.orbit_view(-r[2] * ORBIT, r[0] * ORBIT);

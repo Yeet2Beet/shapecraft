@@ -249,3 +249,56 @@ fn motion_check_finds_where_a_lid_hits() {
     // It only looks: nothing moved, nothing went into the history.
     assert_eq!(info(&mut s, lid)["bounds"]["min"][2], json!(20.0));
 }
+
+/// What the review found: a hole's body without its face, a mesh of two parts, connectors outside the body.
+#[test]
+fn printed_part_tools_refuse_what_they_cant_do_right() {
+    let mut s = session();
+    let a = block(&mut s);
+    let b =
+        s.execute("primitive", &json!({"kind": "box", "length": 10, "width": 10, "height": 10, "at": [100, 0, 0]})).unwrap().value["body"]
+            .as_u64()
+            .unwrap();
+    // A face of body a picked, the hole asked for on body b: refused, not cut into a.
+    let top = face_toward(&mut s, a, [0.0, 0.0, 1.0]);
+    s.execute("select", &json!({"picks": [{"kind": "face", "body": a, "face": top}]})).unwrap();
+    let before = vol(&mut s, a);
+    let e = s.execute("hole", &json!({"body": b})).unwrap_err().to_string();
+    assert!(e.contains("which face"), "{e}");
+    assert_eq!(vol(&mut s, a), before);
+    // Connectors placed outside the cut face are refused.
+    let e = s
+        .execute("split_connect", &json!({"body": a, "origin": [0, 0, 0], "normal": [1, 0, 0], "points": [[0, 100, 5]]}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("doesn't fit inside"), "{e}");
+    // One mesh body of two separate cubes: the solid would hold only one, so it's refused and the mesh stays.
+    let cube = |at: f64| -> Vec<DVec3> {
+        (0..8).map(|i| DVec3::new(at + 10.0 * (i & 1) as f64, 10.0 * ((i >> 1) & 1) as f64, 10.0 * ((i >> 2) & 1) as f64)).collect()
+    };
+    let quads = [[0u32, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    let mut pts = cube(0.0);
+    pts.extend(cube(50.0));
+    let mut idx = Vec::new();
+    for off in [0u32, 8] {
+        for q in quads {
+            idx.extend([q[0], q[1], q[2], q[0], q[2], q[3]].map(|i| i + off));
+        }
+    }
+    let facets = shapecraft_doc::Facets::new(pts, &idx).unwrap();
+    assert!(facets.is_closed());
+    let mut s = session();
+    let m = crate::cmd::model::add_mesh_body(&mut s, facets, "Two".into()).unwrap().0;
+    match s.execute("mesh_to_solid", &json!({"body": m})) {
+        // Either both cubes come along (2000 mm³), or it's refused and the mesh stays.
+        Ok(_) => assert!((vol(&mut s, m) - 2000.0).abs() < 1e-3, "{}", vol(&mut s, m)),
+        Err(e) => {
+            assert!(e.to_string().contains("doesn't match"), "{e}");
+            assert!(s.doc.body(shapecraft_doc::ItemId(m)).unwrap().is_mesh());
+        }
+    }
+    // An exact body picked: Mesh to Solid doesn't go and convert some other mesh.
+    let exact = s.execute("primitive", &json!({"kind": "box"})).unwrap().value["body"].as_u64().unwrap();
+    s.execute("select", &json!({"picks": [{"kind": "body", "body": exact}]})).unwrap();
+    assert!(s.execute("mesh_to_solid", &json!({})).is_err());
+}

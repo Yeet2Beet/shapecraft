@@ -142,13 +142,25 @@ fn volume(s: &Session, shape: &Shape) -> f64 {
     s.kernel.mass_props(shape).map_or(0.0, |m| m.volume)
 }
 
-/// How much of `a` and `b` overlap (0 when their boxes don't, or the kernel finds nothing shared).
-fn overlap(s: &Session, a: &Shape, b: &Shape) -> f64 {
-    let (Ok(ba), Ok(bb)) = (s.kernel.bounds(a), s.kernel.bounds(b)) else { return 0.0 };
+/// How much of `a` and `b` overlap: 0 when their boxes don't, or nothing is shared. A kernel that can't tell is an
+/// error, never a "no overlap" (touching faces are where booleans most often fail, and where it matters).
+fn overlap(s: &Session, a: &Shape, b: &Shape) -> Result<f64> {
+    let (ba, bb) = (s.kernel.bounds(a)?, s.kernel.bounds(b)?);
     if ba.min.cmpgt(bb.max).any() || bb.min.cmpgt(ba.max).any() {
-        return 0.0;
+        return Ok(0.0);
     }
-    s.kernel.boolean(BoolOp::Intersect, a, b).map_or(0.0, |c| volume(s, &c))
+    let common = s.kernel.boolean(BoolOp::Intersect, a, b)?;
+    // Nothing shared: an empty result, with no box.
+    if s.kernel.bounds(&common).is_err() {
+        return Ok(0.0);
+    }
+    Ok(s.kernel.mass_props(&common)?.volume.max(0.0))
+}
+
+/// Whether `probe` lies wholly inside `shape` (what it shares with it is all of it).
+fn fits_inside(s: &Session, shape: &Shape, probe: &Shape) -> bool {
+    let want = volume(s, probe);
+    overlap(s, shape, probe).is_ok_and(|v| (v - want).abs() < want * 1e-4)
 }
 
 /// Rounds the edges that run along `dir` (a box's corners seen from above).
@@ -215,16 +227,24 @@ fn fit_diameter(sc: &Screw, fit: &str) -> Result<(f64, Option<f64>)> {
 
 /// The face a hole goes on: `body` + `face`, else the selected face.
 fn picked_face(s: &Session, p: &Params) -> Result<(ItemId, u32)> {
-    if p.has("body") && p.has("face") {
-        return Ok((p.id("body")?, p.f64("face")? as u32));
+    let only = p.opt_id("body");
+    if let Some(body) = only
+        && p.has("face")
+    {
+        return Ok((body, p.f64("face")? as u32));
     }
     s.selection
         .iter()
         .find_map(|pick| match *pick {
-            Pick::Face { body, face } => Some((body, face)),
+            Pick::Face { body, face } if only.is_none_or(|b| b == body) => Some((body, face)),
             _ => None,
         })
-        .ok_or_else(|| EngineError::NotAvailable("select a flat face to put the hole on".into()))
+        .ok_or_else(|| {
+            EngineError::NotAvailable(match only {
+                Some(b) => format!("say which face of body {} the hole goes on (\"face\")", b.0),
+                None => "select a flat face to put the hole on".into(),
+            })
+        })
 }
 
 fn hole(s: &mut Session, p: &Params) -> Result<Value> {
@@ -291,7 +311,8 @@ fn hole(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let before = volume(s, &shape);
     let cut = s.kernel.boolean_many(BoolOp::Subtract, &shape, &tools)?;
-    if !(volume(s, &cut) < before - 1e-9) {
+    let removed = before - volume(s, &cut);
+    if removed.is_nan() || removed <= 1e-9 {
         return Err(EngineError::NotAvailable("the hole doesn't go into the body there".into()));
     }
     set_body_shape(s, body, cut)?;
@@ -541,7 +562,20 @@ fn split_connect(s: &mut Session, p: &Params) -> Result<Value> {
     // Where the connectors go: given, else spread over the places where one (and a wall round it) fits both pieces.
     let points: Vec<DVec3> = if p.has("points") {
         let pts: Vec<[f64; 3]> = p.parse("points")?;
-        pts.into_iter().map(|q| DVec3::from(q) - n * (DVec3::from(q) - origin).dot(n)).collect()
+        if pts.is_empty() || pts.len() > 50 {
+            return Err(EngineError::BadParams("points: 1 to 50".into()));
+        }
+        let pts: Vec<DVec3> = pts.into_iter().map(|q| DVec3::from(q) - n * (DVec3::from(q) - origin).dot(n)).collect();
+        for q in &pts {
+            let probe = rod(s, *q - n * (half + c + 1.2), *q + n * (half + c + 1.2), dia / 2.0 + c + 1.2)?;
+            if !q.is_finite() || !fits_inside(s, &shape, &probe) {
+                return Err(EngineError::NotAvailable(format!(
+                    "a connector at [{:.1}, {:.1}, {:.1}] doesn't fit inside the body (with 1.2 mm round it)",
+                    q.x, q.y, q.z
+                )));
+            }
+        }
+        pts
     } else {
         let wall = 1.2;
         let probe_r = dia / 2.0 + c + wall;
@@ -561,8 +595,7 @@ fn split_connect(s: &mut Session, p: &Params) -> Result<Value> {
                     + u * (u0 + (u1 - u0) * (i as f64 + 0.5) / steps as f64)
                     + v * (v0 + (v1 - v0) * (j as f64 + 0.5) / steps as f64);
                 let probe = rod(s, q - n * (half + c + wall), q + n * (half + c + wall), probe_r)?;
-                let want = volume(s, &probe);
-                if (overlap(s, &shape, &probe) - want).abs() < want * 1e-4 {
+                if fits_inside(s, &shape, &probe) {
                     fits.push(q);
                 }
             }
@@ -638,11 +671,21 @@ fn mesh_to_solid(s: &mut Session, p: &Params) -> Result<Value> {
     let id = if p.has("body") {
         p.id("body")?
     } else {
-        selected_bodies(s)
-            .into_iter()
-            .find(|b| s.doc.body(*b).is_some_and(|b| b.is_mesh()))
-            .or_else(|| s.doc.bodies.iter().find(|b| b.is_mesh()).map(|b| b.id))
-            .ok_or_else(|| EngineError::NotAvailable("select a mesh body".into()))?
+        let picked = selected_bodies(s);
+        if picked.is_empty() {
+            // Nothing picked: the project's mesh body, when it has just one.
+            let meshes: Vec<ItemId> = s.doc.bodies.iter().filter(|b| b.is_mesh()).map(|b| b.id).collect();
+            match meshes[..] {
+                [one] => one,
+                [] => return Err(EngineError::NotAvailable("there's no mesh body to turn into a solid".into())),
+                _ => return Err(EngineError::NotAvailable("select the mesh body to turn into a solid".into())),
+            }
+        } else {
+            picked
+                .into_iter()
+                .find(|b| s.doc.body(*b).is_some_and(|b| b.is_mesh()))
+                .ok_or_else(|| EngineError::NotAvailable("the selected bodies are already exact: select a mesh body".into()))?
+        }
     };
     let b = s.doc.body(id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
     let facets = b.facets.clone().ok_or_else(|| EngineError::NotAvailable(format!("{} is already an exact body", b.name)))?;
@@ -655,11 +698,20 @@ fn mesh_to_solid(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let sewn = s.kernel.shape_from_mesh(&facets.points, &facets.flat_indices())?;
     // Sewn again and cleaned with every option: without the sewing, Fillet fails on the faces this makes.
-    let (solid, _) = s.kernel.heal_within(&sewn, HealOptions::ALL, 60.0)?;
+    let (solid, cut) = s.kernel.heal_within(&sewn, HealOptions::ALL, 60.0)?;
+    if cut != 0 {
+        return Err(EngineError::NotAvailable(format!(
+            "{triangles} triangles took longer than a minute to clean up; a mesh with fewer triangles converts"
+        )));
+    }
     let faces = s.kernel.face_count(&solid)?;
     let v = volume(s, &solid);
-    if !(v > 0.0) {
-        return Err(EngineError::NotAvailable("the mesh didn't make a solid".into()));
+    // The solid must hold all of the mesh: a second part or an inner cavity that didn't come along is refused.
+    let want = facets.area_volume().1.unwrap_or(0.0).abs();
+    if v.is_nan() || v <= 0.0 || (v - want).abs() > want * 0.005 + 1e-6 {
+        return Err(EngineError::NotAvailable(format!(
+            "the solid ({v:.1} mm³) doesn't match the mesh ({want:.1} mm³); a mesh of several parts or with inner cavities doesn't convert"
+        )));
     }
     put_result(s, id, solid, false)?;
     s.selection.clear();
@@ -702,7 +754,8 @@ fn motion_check(s: &mut Session, p: &Params) -> Result<Value> {
         let moved =
             if slide { s.kernel.translate(&shape, by * at)? } else { s.kernel.rotate(&shape, Axis::new(origin, axis), at.to_radians())? };
         for (id, other) in &other_shapes {
-            let v = overlap(s, &moved, other);
+            let v = overlap(s, &moved, other)
+                .map_err(|e| EngineError::NotAvailable(format!("the check couldn't tell whether it touches body {} at {at}: {e}", id.0)))?;
             if v > tolerance {
                 first.get_or_insert(at);
                 hits.push(json!({ "at": at, "with": id.0, "volume_mm3": v }));

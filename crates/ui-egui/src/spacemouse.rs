@@ -14,34 +14,36 @@ use std::time::{Duration, Instant};
 const VENDOR_3DCONNEXION: u16 = 0x256f;
 const VENDOR_LOGITECH: u16 = 0x046d;
 /// Logitech-made 3Dconnexion devices: SpacePilot, SpaceNavigator (and for notebooks), SpaceExplorer, SpaceTraveler,
-/// SpacePilot Pro, SpaceMouse Pro and Wireless (c603–c62b).
-const LOGITECH_PRODUCTS: std::ops::RangeInclusive<u16> = 0xc603..=0xc62b;
+/// SpacePilot Pro, SpaceMouse Pro and SpaceMouse Wireless with its receiver (c603–c62f).
+const LOGITECH_PRODUCTS: std::ops::RangeInclusive<u16> = 0xc603..=0xc62f;
 
 /// Axis values below this (of about ±350) are the cap resting, not a push.
 const DEAD_ZONE: f64 = 12.0;
 
 /// Motion from the device: translation (x right, y towards the user, z up) and rotation about the same axes, summed
-/// over the reports since the last take, with how many reports that was.
+/// over the reports since the last take, with how many of each that was.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Motion {
     pub t: [f64; 3],
     pub r: [f64; 3],
-    pub reports: u32,
+    pub t_reports: u32,
+    pub r_reports: u32,
 }
 
 impl Motion {
-    /// The average deflection per report, with the dead zone taken off each axis.
+    /// The average deflection per report, translation and rotation each over its own reports, with the dead zone
+    /// taken off each axis.
     pub fn average(&self) -> Option<([f64; 3], [f64; 3])> {
-        if self.reports == 0 {
-            return None;
-        }
-        let n = self.reports as f64;
-        let dz = |v: f64| {
-            let v = v / n;
-            if v.abs() < DEAD_ZONE { 0.0 } else { v - DEAD_ZONE * v.signum() }
+        let avg = |sum: [f64; 3], n: u32| {
+            sum.map(|v| {
+                if n == 0 {
+                    return 0.0;
+                }
+                let v = v / n as f64;
+                if v.abs() < DEAD_ZONE { 0.0 } else { v - DEAD_ZONE * v.signum() }
+            })
         };
-        let t = self.t.map(dz);
-        let r = self.r.map(dz);
+        let (t, r) = (avg(self.t, self.t_reports), avg(self.r, self.r_reports));
         (t.iter().chain(&r).any(|v| *v != 0.0)).then_some((t, r))
     }
 }
@@ -66,15 +68,13 @@ impl Motion {
             for (a, v) in self.t.iter_mut().zip(t) {
                 *a += v as f64;
             }
+            self.t_reports += 1;
         }
         if let Some(r) = report[1] {
             for (a, v) in self.r.iter_mut().zip(r) {
                 *a += v as f64;
             }
-        }
-        // Older devices send translation and rotation as two reports: count a pair once.
-        if report[0].is_some() || self.reports == 0 {
-            self.reports += 1;
+            self.r_reports += 1;
         }
     }
 }
@@ -165,7 +165,15 @@ mod tests {
         let mut m = Motion::default();
         m.add(parse_report(&t).unwrap());
         m.add(parse_report(&r).unwrap());
-        assert_eq!(m.reports, 1, "a translation and rotation pair is one sample");
+        assert_eq!((m.t_reports, m.r_reports), (1, 1));
+        // Three rotation reports to one translation report: each averages over its own.
+        let mut m = Motion::default();
+        m.add([Some([100, 0, 0]), None]);
+        for _ in 0..3 {
+            m.add([None, Some([200, 0, 0])]);
+        }
+        let (t, r) = m.average().unwrap();
+        assert_eq!((t[0], r[0]), (100.0 - DEAD_ZONE, 200.0 - DEAD_ZONE));
         // Newer: all six axes in one report.
         let both = [1u8, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0];
         assert_eq!(parse_report(&both), Some([Some([1, 2, 3]), Some([4, 5, 6])]));
@@ -190,6 +198,7 @@ mod tests {
     fn only_3d_mice_are_opened() {
         assert!(is_3d_mouse(0x256f, 0xc635)); // SpaceMouse Compact
         assert!(is_3d_mouse(0x046d, 0xc626)); // SpaceNavigator
+        assert!(is_3d_mouse(0x046d, 0xc62e) && is_3d_mouse(0x046d, 0xc62f)); // SpaceMouse Wireless, cable and receiver
         assert!(!is_3d_mouse(0x046d, 0xc52b)); // a Logitech receiver
         assert!(!is_3d_mouse(0x045e, 0x0001));
     }
