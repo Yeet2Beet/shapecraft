@@ -269,3 +269,40 @@ fn offset_plane_takes_a_size() {
     s.execute("offset_plane", &json!({"from": "xy", "distance": 1})).unwrap();
     assert!(s.doc.planes[1].size >= 40.0, "no size given: sized to the scene");
 }
+
+/// `inspect` with `edge_list` names each edge by the number fillet takes, so the vertical edges of a box can be
+/// found and rounded alone.
+#[test]
+fn inspect_lists_edges_for_fillet() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"center": [0, 0], "size": [60, 40]})).unwrap();
+    let body = s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 30})).unwrap().value["body"]
+        .as_u64()
+        .unwrap();
+    let plain = s.execute("inspect", &json!({"body": body})).unwrap().value;
+    assert!(plain["bodies"][0].get("edge_list").is_none(), "off unless asked");
+    let v = s.execute("inspect", &json!({"body": body, "edge_list": true})).unwrap().value;
+    let edges = v["bodies"][0]["edge_list"].as_array().unwrap().clone();
+    assert_eq!(edges.len(), 12);
+    let vertical: Vec<u64> = edges
+        .iter()
+        .filter(|e| e["kind"] == "line" && e["direction"][2].as_f64().unwrap().abs() > 0.99)
+        .map(|e| e["edge"].as_u64().unwrap())
+        .collect();
+    assert_eq!(vertical.len(), 4);
+    assert!(edges.iter().all(|e| e["kind"] == "line" && (e["length"].as_f64().unwrap() - 30.0).abs() < 1e-6 || e["direction"][2] == 0.0));
+    let before = volume(&mut s);
+    s.execute("fillet", &json!({"body": body, "edges": vertical, "radius": 3})).unwrap();
+    // Four quarter-round corners taken off, 30 tall: (9 − 9π/4) · 30 each.
+    let cut = 4.0 * (9.0 - 9.0 * std::f64::consts::PI / 4.0) * 30.0;
+    assert!((before - volume(&mut s) - cut).abs() < 1e-3);
+    let v = s.execute("inspect", &json!({"body": body, "edge_list": true})).unwrap().value;
+    assert!(
+        v["bodies"][0]["edge_list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| (e["kind"] == "arc" || e["kind"] == "circle") && (e["radius"].as_f64().unwrap_or(0.0) - 3.0).abs() < 1e-6)
+    );
+}

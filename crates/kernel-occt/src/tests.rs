@@ -2221,3 +2221,28 @@ fn a_line_from_the_outside_to_a_hole_leaves_no_wall_in_the_extrude() {
     counts.sort();
     assert_eq!(counts, [6, 10], "the hole's block, and the ring with four walls in and four out");
 }
+
+/// A box rounded on every edge with roundings thicker than the wall, opened at the top: the inner side of the top
+/// roundings never reaches the top's plane, where OCCT's shell gives up. The cavity is the body offset inwards, and
+/// the opening is the flat top less the wall: the closed hollow less the slab the opening cuts through it.
+#[test]
+fn shell_a_box_rounded_thicker_than_the_wall() {
+    let kk = k();
+    let b = kk.make_box(DVec3::ZERO, DVec3::new(60.0, 40.0, 30.0)).unwrap();
+    for (radius, wall) in [(3.0, 2.0), (5.0, 2.0), (3.0, 1.5)] {
+        let f = kk.fillet_all_edges(&b, radius).unwrap();
+        let n = kk.face_count(&f).unwrap();
+        let top = (0..n).find(|&j| kk.face_plane(&f, j).unwrap().is_some_and(|p| p.normal.z > 0.99 && p.origin.z > 29.0)).unwrap();
+        let closed = kk.shell_corners(&f, &[], wall, false).unwrap();
+        let closed_v = kk.mass_props(&closed).unwrap().volume;
+        for round in [false, true] {
+            let open = kk.shell_corners(&f, &[top], wall, round).unwrap_or_else(|e| panic!("r {radius} wall {wall} round {round}: {e}"));
+            let v = kk.mass_props(&open).unwrap().volume;
+            // The opening: the flat top (60 − 2r by 40 − 2r) through the wall.
+            let slab = (60.0 - 2.0 * radius) * (40.0 - 2.0 * radius) * wall;
+            assert!((v - (closed_v - slab)).abs() < 0.5, "r {radius} wall {wall} round {round}: {v} vs {}", closed_v - slab);
+            let bb = kk.bounds(&open).unwrap();
+            assert!((bb.max - DVec3::new(60.0, 40.0, 30.0)).abs().max_element() < 1e-6 && bb.min.abs().max_element() < 1e-6);
+        }
+    }
+}

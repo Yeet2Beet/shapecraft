@@ -668,7 +668,7 @@ impl Reader {
 
     fn int(d: &Dir, i: usize) -> Result<usize> {
         let x = Self::num(d, i)?;
-        if x < 0.0 || x > 1e9 {
+        if !(0.0..=1e9).contains(&x) {
             return Err(bad(format!("entity {} has a count out of range", d.kind)));
         }
         Ok(x as usize)

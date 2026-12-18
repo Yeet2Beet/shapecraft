@@ -34,13 +34,13 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Change a history step's parameters and rebuild the model",
-            params: r#"{"step": n (index into the history), "params": {"distance": 5, …}}"#,
+            params: r#"{"step": n (index into the history), "params": {"distance": 5, …}, "strict": bool (false; true refuses a parameter name the step doesn't have, as agents get it)}"#,
             modifies: true,
             enabled: |s| !s.doc.history.is_empty(),
             run: |s, p| {
                 let step = p.f64("step")?;
                 let changes: serde_json::Map<String, serde_json::Value> = p.parse("params")?;
-                s.edit_step(step.max(0.0) as usize, &changes)?;
+                s.edit_step(step.max(0.0) as usize, &changes, p.bool_or("strict", false))?;
                 Ok(json!({ "step": step }))
             },
         },

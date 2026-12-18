@@ -70,10 +70,72 @@ fn serve(stream: TcpStream, tx: Sender<Request>, wake: impl Fn()) {
                     Err(_) => json!({ "id": id, "error": "the app closed" }),
                 }
             }
-            Err(e) => json!({ "id": null, "error": format!("bad JSON: {e}") }),
+            // Anything else ends the connection. A web page can't open a raw socket, but it can POST to 127.0.0.1:
+            // its request line and headers come first and aren't JSON, so the connection closes before the body
+            // (which a page controls) is read. Without this, any site open in a browser could drive the app.
+            Err(e) => {
+                let _ = writeln!(out, "{}", json!({ "id": null, "error": format!("bad JSON: {e}") }));
+                return;
+            }
         };
         if writeln!(out, "{reply}").is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::time::Duration;
+
+    /// Serves one connection on a free port; requests are answered with their method.
+    fn serve_one() -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel::<Request>();
+        thread::spawn(move || {
+            for r in rx {
+                let _ = r.reply.send(Ok(Value::String(r.method)));
+            }
+        });
+        thread::spawn(move || {
+            if let Some(Ok(stream)) = listener.incoming().next() {
+                serve(stream, tx, || {});
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn json_lines_are_answered() {
+        let port = serve_one();
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(s, r#"{{"id":1,"method":"ui.state"}}"#).unwrap();
+        writeln!(s, r#"{{"id":2,"method":"engine.commands"}}"#).unwrap();
+        let mut lines = BufReader::new(s).lines();
+        assert!(lines.next().unwrap().unwrap().contains("ui.state"));
+        assert!(lines.next().unwrap().unwrap().contains("engine.commands"));
+    }
+
+    /// A browser's cross-site POST (fetch with mode "no-cors", text/plain) carries a JSON line in its body. Its
+    /// request line isn't JSON, so the connection ends there and the body is never run.
+    #[test]
+    fn a_web_page_post_runs_nothing() {
+        let port = serve_one();
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let body = r#"{"id":1,"method":"project.delete","params":{"path":"x"}}"#;
+        let req = format!(
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: text/plain\r\nOrigin: https://evil.example\r\nContent-Length: {}\r\n\r\n{body}\n",
+            body.len()
+        );
+        let _ = s.write_all(req.as_bytes());
+        let mut answer = String::new();
+        let _ = s.read_to_string(&mut answer);
+        assert!(answer.contains("bad JSON"), "{answer}");
+        assert!(!answer.contains("project.delete"), "{answer}");
     }
 }

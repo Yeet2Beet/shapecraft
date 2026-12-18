@@ -61,9 +61,9 @@ fn tools(bridged: bool) -> Vec<Value> {
         ),
         tool(
             "inspect",
-            "Describe the project: bodies (volume, area, bounds, planar faces with normals), sketches (entities, regions with holes and nesting), selection, history. `body` or `sketch` narrows it to that one; `faces: false` leaves out the face lists.",
+            "Describe the project: bodies (volume, area, bounds, planar faces with normals), sketches (entities, regions with holes and nesting), selection, history. `body` or `sketch` narrows it to that one; `faces: false` leaves out the face lists; `edge_list: true` adds each body's edges (number, kind, ends or centre) for fillet, chamfer and select.",
             json!({ "type": "object", "properties": {
-                "body": { "type": "integer" }, "sketch": { "type": "integer" }, "faces": { "type": "boolean" } } }),
+                "body": { "type": "integer" }, "sketch": { "type": "integer" }, "faces": { "type": "boolean" }, "edge_list": { "type": "boolean" } } }),
         ),
         tool(
             "render",
@@ -88,7 +88,7 @@ fn tools(bridged: bool) -> Vec<Value> {
         ),
         tool(
             "export",
-            "Export bodies to a .step or .stl file (by extension).",
+            "Export bodies by the file's extension: .step/.stp, .stl, .3mf, .obj, .glb, .iges/.igs or .x_b/.x_t.",
             json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }),
         ),
     ];
@@ -284,13 +284,22 @@ impl Server {
         let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
         let out = match name {
             "execute" => match s("command") {
-                Some(c) => self.exec(&c, args.get("params").cloned().unwrap_or(json!({}))).map(text),
+                Some(c) => {
+                    let mut params = args.get("params").cloned().unwrap_or(json!({}));
+                    // An agent's misspelt parameter is refused, not rebuilt with nothing changed and reported done.
+                    if c == "edit_step"
+                        && let Some(p) = params.as_object_mut()
+                    {
+                        p.entry("strict").or_insert(Value::Bool(true));
+                    }
+                    self.exec(&c, params).map(text)
+                }
                 None => Err("'command' is required".into()),
             },
             "list_commands" => Ok(text(self.commands(&s("filter").unwrap_or_default()))),
             "inspect" => {
                 let mut p = serde_json::Map::new();
-                for k in ["body", "sketch", "faces"] {
+                for k in ["body", "sketch", "faces", "edge_list"] {
                     if let Some(v) = args.get(k) {
                         p.insert(k.into(), v.clone());
                     }
@@ -323,8 +332,10 @@ impl Server {
                 self.exec("save", params).map(text)
             }
             "export" => match s("path") {
-                Some(p) if p.to_ascii_lowercase().ends_with(".stl") => self.exec("export_stl", json!({ "path": p })).map(text),
-                Some(p) => self.exec("export_step", json!({ "path": p })).map(text),
+                Some(p) => match export_command(&p) {
+                    Some(command) => self.exec(command, json!({ "path": p })).map(text),
+                    None => Err(format!("can't export to {p}: use .step, .stp, .stl, .3mf, .obj, .glb, .iges or .x_b")),
+                },
                 None => Err("'path' is required".into()),
             },
             _ => Err(format!("unknown tool '{name}'")),
@@ -530,3 +541,18 @@ impl Server {
 
 #[cfg(test)]
 mod tests;
+
+/// The export command for a file's extension; `None` for one ShapeCraft doesn't export bodies to.
+fn export_command(path: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "step" | "stp" => "export_step",
+        "stl" => "export_stl",
+        "3mf" => "export_3mf",
+        "obj" => "export_obj",
+        "glb" => "export_glb",
+        "iges" | "igs" => "export_iges",
+        "x_b" | "x_t" => "export_parasolid",
+        _ => return None,
+    })
+}

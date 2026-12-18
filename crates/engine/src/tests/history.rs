@@ -692,3 +692,22 @@ fn models_for_an_older_history_dont_replace_valid_ones() {
     assert!(!opened.keep_models(stale), "the older history's models aren't taken");
     assert!(opened.step_result(last).is_some(), "the valid ones stay");
 }
+
+/// A misspelt parameter is refused with the names the step has, instead of a rebuild that changes nothing and
+/// reports success.
+#[test]
+fn edit_step_refuses_a_parameter_the_step_doesnt_have() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+    s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 10})).unwrap();
+    let before = volume(&mut s);
+    let e = s.execute("edit_step", &json!({"step": 1, "params": {"distanz": 20}, "strict": true})).unwrap_err().to_string();
+    assert!(e.contains("'distanz'") && e.contains("distance"), "{e}");
+    assert!((volume(&mut s) - before).abs() < 1e-6);
+    // A documented parameter the step didn't set yet is still fine.
+    s.execute("edit_step", &json!({"step": 1, "params": {"distance": 20, "sides": "one"}, "strict": true})).unwrap();
+    assert!((volume(&mut s) - 2.0 * before).abs() < 1e-3);
+    // Without strict (the app's own cards) a name outside the documentation still goes through.
+    s.execute("edit_step", &json!({"step": 1, "params": {"distanz": 20}})).unwrap();
+}

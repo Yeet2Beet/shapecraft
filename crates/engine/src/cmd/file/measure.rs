@@ -25,7 +25,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Describe the project: bodies with volumes and bounds, sketches with regions, the selection",
-            params: r#"{"body": id?, "sketch": id?, "faces": bool (true; false leaves out each body's face list)}  (body or sketch: only that one, and nothing of the other kind)"#,
+            params: r#"{"body": id?, "sketch": id?, "faces": bool (true; false leaves out each body's face list), "edge_list": bool (false; true adds each body's edges: kind, ends or centre, for fillet/chamfer "edges")}  (body or sketch: only that one, and nothing of the other kind)"#,
             modifies: false,
             enabled: always,
             run: inspect,
@@ -43,10 +43,56 @@ fn round3(v: glam::DVec3) -> [f64; 3] {
     [r(v.x), r(v.y), r(v.z)]
 }
 
+/// Each edge of a body by its number (as fillet, chamfer and select take it): its kind and where it lies, so an
+/// agent can pick e.g. the vertical edges. Lines carry their ends and unit direction, circles and arcs their centre,
+/// axis and radius, other curves their ends.
+fn edge_list(s: &Session, shape: &shapecraft_kernel::Shape) -> Vec<Value> {
+    use shapecraft_kernel::EdgeCurve;
+    let count = s.kernel.edge_count(shape).unwrap_or(0).min(2000);
+    (0..count)
+        .map(|e| match s.kernel.edge_curve(shape, e).map(EdgeCurve::recognized) {
+            Ok(EdgeCurve::Line { a, b }) => {
+                let d = (b - a).normalize_or_zero();
+                json!({ "edge": e, "kind": "line", "start": round3(a), "end": round3(b), "direction": round3(d), "length": (b - a).length() })
+            }
+            Ok(EdgeCurve::Circle { center, normal, radius }) => {
+                json!({ "edge": e, "kind": "circle", "center": round3(center), "axis": round3(normal), "radius": radius })
+            }
+            Ok(EdgeCurve::Arc { a, mid, b }) => {
+                let mut v = json!({ "edge": e, "kind": "arc", "start": round3(a), "mid": round3(mid), "end": round3(b) });
+                if let Some((center, axis, radius)) = arc_circle(a, mid, b) {
+                    v["center"] = json!(round3(center));
+                    v["axis"] = json!(round3(axis));
+                    v["radius"] = json!(radius);
+                }
+                v
+            }
+            Ok(EdgeCurve::Other { points }) => match (points.first(), points.last()) {
+                (Some(a), Some(b)) => json!({ "edge": e, "kind": "curve", "start": round3(*a), "end": round3(*b) }),
+                _ => json!({ "edge": e, "kind": "curve" }),
+            },
+            Err(_) => json!({ "edge": e, "kind": "unknown" }),
+        })
+        .collect()
+}
+
+/// The circle through three points: centre, unit axis, radius. None when they lie on a line.
+fn arc_circle(a: glam::DVec3, m: glam::DVec3, b: glam::DVec3) -> Option<(glam::DVec3, glam::DVec3, f64)> {
+    let (u, v) = (m - a, b - a);
+    let n = u.cross(v);
+    let nn = n.length_squared();
+    if nn < 1e-18 {
+        return None;
+    }
+    let c = a + (v.length_squared() * n.cross(u) + u.length_squared() * v.cross(n)) / (2.0 * nn);
+    Some((c, n / nn.sqrt(), (a - c).length()))
+}
+
 fn inspect(s: &mut Session, p: &Params) -> Result<Value> {
     let only_body = p.opt_id("body");
     let only_sketch = p.opt_id("sketch");
     let with_faces = p.bool_or("faces", true);
+    let with_edges = p.bool_or("edge_list", false);
     if let Some(id) = only_body
         && s.doc.body(id).is_none()
     {
@@ -96,7 +142,7 @@ fn inspect(s: &mut Session, p: &Params) -> Result<Value> {
                     None => json!({ "face": f, "planar": false }),
                 })
                 .collect();
-            json!({
+            let mut out = json!({
                 "id": b.id.0,
                 "name": b.name,
                 "visible": b.visible,
@@ -108,7 +154,11 @@ fn inspect(s: &mut Session, p: &Params) -> Result<Value> {
                 "faces": faces,
                 "edges": b.mesh.edge_ids.len(),
                 "appearance": b.appearance,
-            })
+            });
+            if with_edges {
+                out["edge_list"] = Value::Array(edge_list(s, &b.shape));
+            }
+            out
         })
         .collect();
     let sketches: Vec<Value> = s

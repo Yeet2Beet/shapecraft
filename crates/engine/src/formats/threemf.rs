@@ -208,7 +208,7 @@ fn tidy_name(name: &str) -> String {
 /// The archive's entry for a part path ("/3D/3dmodel.model"), whatever its case.
 fn entry_name(zip: &Archive, path: &str) -> Option<String> {
     let want = path.trim_start_matches('/');
-    zip.file_names().find(|n| n.trim_start_matches('/').eq_ignore_ascii_case(want)).map(str::to_string)
+    zip.file_names().filter_map(Result::ok).find(|n| n.trim_start_matches('/').eq_ignore_ascii_case(want)).map(|n| n.into_owned())
 }
 
 fn read_text(zip: &mut Archive, path: &str) -> Option<Vec<u8>> {
@@ -234,7 +234,7 @@ fn root_model(zip: &mut Archive) -> Option<String> {
         .into_iter()
         .chain([usual])
         .find(|p| entry_name(zip, p).is_some())
-        .or_else(|| zip.file_names().find(|n| n.to_ascii_lowercase().ends_with(".model")).map(str::to_string))
+        .or_else(|| zip.file_names().filter_map(Result::ok).find(|n| n.to_ascii_lowercase().ends_with(".model")).map(|n| n.into_owned()))
 }
 
 fn read_model(r: impl BufRead, total: &mut usize) -> Result<Model, String> {

@@ -538,7 +538,9 @@ impl Session {
 
     /// Changes a step's parameters and rebuilds the model from its history. Nothing changes when the step itself
     /// fails; steps after it that no longer work are marked, as the reference marks them, and can be fixed or undone.
-    pub(crate) fn edit_step(&mut self, index: usize, changes: &Map<String, Value>) -> Result<()> {
+    /// `strict` (scripts and agents): a parameter name the step doesn't have and its command doesn't document is
+    /// refused as a typo. The app's own cards also set names the short documentation leaves out.
+    pub(crate) fn edit_step(&mut self, index: usize, changes: &Map<String, Value>, strict: bool) -> Result<()> {
         self.check_not_editing_past()?;
         let mut steps = self.all_steps();
         let step = steps.get_mut(index).ok_or_else(|| EngineError::BadParams(format!("no step {index}")))?;
@@ -549,6 +551,25 @@ impl Session {
         let Value::Object(params) = &mut entry.params else {
             return Err(EngineError::BadParams(format!("{} has no parameters", step.label)));
         };
+        // A name the step doesn't have and its command doesn't document is a typo: refuse it, rather than
+        // rebuild with nothing changed and report success.
+        let documented =
+            if strict { crate::cmd::registry().iter().find(|c| c.id == entry.command).map(|c| param_names(c.params)) } else { None };
+        if let Some(documented) = documented {
+            let unknown: Vec<&str> =
+                changes.keys().map(String::as_str).filter(|k| !params.contains_key(*k) && !documented.contains(k)).collect();
+            if !unknown.is_empty() {
+                let mut known: Vec<&str> = params.keys().map(String::as_str).chain(documented.iter().copied()).collect();
+                known.sort_unstable();
+                known.dedup();
+                return Err(EngineError::BadParams(format!(
+                    "{} has no parameter {} (it has: {})",
+                    step.label,
+                    unknown.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", "),
+                    known.join(", ")
+                )));
+            }
+        }
         // A null takes the parameter out (back to the command's default).
         for (k, v) in changes {
             if v.is_null() {
@@ -1422,4 +1443,21 @@ pub fn fillet_step_for(s: &Session, body: ItemId, face: u32) -> Option<(usize, f
             .unwrap_or_else(|| e.selection.iter().any(|p| p.body() == Some(body)));
         (on && (r - radius).abs() <= 1e-6 * (1.0 + radius)).then_some((i, radius, convex))
     })
+}
+
+/// The parameter names a command's documentation lists: every `"name":` in it.
+fn param_names(doc: &'static str) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    let mut rest = doc;
+    while let Some(start) = rest.find('"') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('"') else { break };
+        let name = &after[..end];
+        let tail = after[end + 1..].trim_start();
+        if tail.starts_with(':') && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            names.push(name);
+        }
+        rest = &after[end + 1..];
+    }
+    names
 }

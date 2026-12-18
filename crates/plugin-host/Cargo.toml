@@ -19,7 +19,7 @@ base64 = "0.22"
 sha2 = "0.10"
 getrandom = "0.3"
 dirs = "6"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 log = "0.4"
 # Only for building plugins (xtask, tests): the compiler that turns a component into Pulley bytecode.
 wit-component = { version = "0.263", optional = true }

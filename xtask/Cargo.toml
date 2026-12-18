@@ -10,7 +10,7 @@ description = "ShapeCraft's build and maintenance jobs (cargo xtask …): packag
 anyhow.workspace = true
 serde_json.workspace = true
 flate2 = "1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 resvg = { version = "0.45", default-features = false }
 png = "0.18"
 tungstenite = "0.30"

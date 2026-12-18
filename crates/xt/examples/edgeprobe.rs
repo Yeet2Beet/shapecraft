@@ -35,8 +35,12 @@ fn main() {
                     let d: Vec<f64> = p
                         .iter()
                         .map(|q| {
-                            shapecraft_xt::blend::project(&b.surfaces, face.surface, *q)
-                                .map_or(-1.0, |x| (x.0.distance(*q) * 1e4).round() / 1e4)
+                            shapecraft_xt::blend::project(
+                                shapecraft_xt::blend::Set { list: &b.surfaces, balls: &Default::default() },
+                                face.surface,
+                                *q,
+                            )
+                            .map_or(-1.0, |x| (x.0.distance(*q) * 1e4).round() / 1e4)
                         })
                         .collect();
                     println!("through {} closed {} off-surface max {:?}", p.len(), p[0].distance(p[p.len() - 1]), d);
